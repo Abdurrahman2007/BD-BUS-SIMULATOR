@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BUSES, MAPS, ROUTES } from './data/catalog';
 import { createDefaultSave, getBusCustomization, loadSaveData, persistSaveData } from './state/saveManager';
 import { soundEngine } from './state/soundEngine';
@@ -16,6 +16,7 @@ import SettingsPanel from './components/SettingsPanel';
 import GameplayStubHUD from './components/GameplayStubHUD';
 
 const WEATHERS = ['ClearSunny', 'MonsoonRain', 'FoggyMorning', 'NightHighway'];
+const CAMERA_MODES = ['RearChase', 'Cockpit', 'SideTrack', 'Front', 'Orbit'];
 
 export default function App() {
   const [saveData, setSaveData] = useState(() => loadSaveData());
@@ -27,28 +28,28 @@ export default function App() {
 
   const [previewBusId, setPreviewBusId] = useState(saveData.selectedBusId);
   const [gameMode, setGameMode] = useState('Career');
-  const [selectedMap, setSelectedMap] = useState(MAPS[8]); // Padma Bridge default
+  const [selectedMap, setSelectedMap] = useState(MAPS[8]); // Padma Bridge
   const [selectedRoute, setSelectedRoute] = useState(ROUTES[8]);
 
-  // Live Stage 1 Gameplay Preview Controls
-  const [cockpitView, setCockpitView] = useState(false);
+  // Driving Controls & Camera State
+  const [cameraMode, setCameraMode] = useState('RearChase');
   const [wipersActive, setWipersActive] = useState(false);
-  const [driveSpeedKmh, setDriveSpeedKmh] = useState(0);
+  const [engineOn, setEngineOn] = useState(true);
+  const [gear, setGear] = useState('D');
+  const [telemetry, setTelemetry] = useState({ speedKmh: 0, rpm: 700, fuel: 94 });
+  const controlInputRef = useRef({ throttle: 0, brake: 0, steer: 0 });
 
-  // Sync audio volumes & persistence
   useEffect(() => {
     persistSaveData(saveData);
     soundEngine.updateVolumes(saveData.settings.masterVolume, saveData.settings.sfxVolume);
   }, [saveData]);
 
-  // Reset preview bus when returning to MainMenu
   useEffect(() => {
     if (activeScreen === 'MainMenu' || activeScreen === 'Gameplay') {
       setPreviewBusId(saveData.selectedBusId);
     }
   }, [activeScreen, saveData.selectedBusId]);
 
-  // ESC back navigation in Dashboard screens
   const goBack = useCallback(() => {
     soundEngine.playClick();
     setScreenStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
@@ -70,21 +71,21 @@ export default function App() {
   }, []);
 
   const runLoadingTransition = useCallback((label, onDone) => {
-    setLoading({ visible: true, label, progress: 10 });
-    let p = 10;
+    setLoading({ visible: true, label, progress: 12 });
+    let p = 12;
     const timer = setInterval(() => {
-      p += 18;
+      p += 22;
       if (p >= 100) {
         clearInterval(timer);
         setLoading({ visible: true, label: 'Ready', progress: 100 });
         setTimeout(() => {
           setLoading({ visible: false, label: '', progress: 0 });
           onDone();
-        }, 180);
+        }, 160);
       } else {
         setLoading({ visible: true, label, progress: p });
       }
-    }, 110);
+    }, 100);
   }, []);
 
   const displayedBus = useMemo(
@@ -158,7 +159,7 @@ export default function App() {
           }
         };
       });
-      return { ok: true, message: `${part === 'engineLevel' ? 'Engine' : 'Brakes'} upgraded!` };
+      return { ok: true, message: `${part === 'engineLevel' ? 'Engine' : 'Brakes'} upgraded.` };
     },
     [saveData]
   );
@@ -192,11 +193,21 @@ export default function App() {
     });
   }, []);
 
+  const handleCycleCamera = useCallback(() => {
+    soundEngine.playClick();
+    setCameraMode((curr) => {
+      const idx = CAMERA_MODES.indexOf(curr);
+      return CAMERA_MODES[(idx + 1) % CAMERA_MODES.length];
+    });
+  }, []);
+
   const launchGameplayPreview = useCallback(() => {
     soundEngine.playClick();
     runLoadingTransition(`Loading ${selectedRoute?.name || 'Bangladesh Highway'}...`, () => {
-      setDriveSpeedKmh(45);
-      setCockpitView(false);
+      controlInputRef.current = { throttle: 0, brake: 0, steer: 0 };
+      setEngineOn(true);
+      setGear('D');
+      setCameraMode('RearChase');
       setWipersActive(selectedMap?.weather === 'MonsoonRain');
       setSaveData((prev) => ({
         ...prev,
@@ -208,15 +219,14 @@ export default function App() {
 
   const returnToMainMenu = useCallback(() => {
     runLoadingTransition('Returning to BD Bus Garage...', () => {
-      setDriveSpeedKmh(0);
-      setCockpitView(false);
+      controlInputRef.current = { throttle: 0, brake: 0, steer: 0 };
+      setCameraMode('RearChase');
       setScreenStack(['MainMenu']);
     });
   }, [runLoadingTransition]);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#070b12]">
-      {/* Live Realistic 3D PBR Bus & Bangladesh Highway Viewport */}
       <BusShowcase3D
         busData={displayedBus}
         customization={displayedCustomization}
@@ -225,18 +235,15 @@ export default function App() {
         shadowsEnabled={saveData.settings.shadowsEnabled}
         weather={saveData.settings.weather}
         isDriving={activeScreen === 'Gameplay'}
-        cockpitView={cockpitView}
+        cameraMode={cameraMode}
         wipersActive={wipersActive}
-        driveSpeedKmh={driveSpeedKmh}
+        engineOn={engineOn}
+        gear={gear}
+        controlInputRef={controlInputRef}
+        onTelemetry={setTelemetry}
       />
 
-      {showSplash && (
-        <SplashScreen
-          onComplete={() => {
-            setShowSplash(false);
-          }}
-        />
-      )}
+      {showSplash && <SplashScreen onComplete={() => setShowSplash(false)} />}
 
       <LoadingOverlay visible={loading.visible} label={loading.label} progress={loading.progress} />
 
@@ -343,16 +350,20 @@ export default function App() {
           gameMode={gameMode}
           selectedMap={selectedMap}
           selectedRoute={selectedRoute}
-          cockpitView={cockpitView}
-          onToggleCockpit={() => setCockpitView((v) => !v)}
+          cameraMode={cameraMode}
+          onCycleCamera={handleCycleCamera}
           wipersActive={wipersActive}
           onToggleWipers={() => setWipersActive((v) => !v)}
           headlightsOn={displayedCustomization.headlightsOn}
           onToggleHeadlights={() =>
             handleUpdateCustom(displayedBus.id, { headlightsOn: !displayedCustomization.headlightsOn })
           }
-          driveSpeedKmh={driveSpeedKmh}
-          onSetDriveSpeed={setDriveSpeedKmh}
+          engineOn={engineOn}
+          onToggleEngine={() => setEngineOn((e) => !e)}
+          gear={gear}
+          onSetGear={setGear}
+          telemetry={telemetry}
+          controlInputRef={controlInputRef}
           onRestart={launchGameplayPreview}
           onReturnToMenu={returnToMainMenu}
         />

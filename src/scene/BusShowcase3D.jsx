@@ -3,15 +3,15 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { buildRealisticBus } from './buildBusModel';
-import { createAsphaltTextures } from './textures';
+import { createAtmosphericSkyDome } from './skyDome';
+import { buildBangladeshEnvironment } from './buildEnvironment';
+import { createAsphaltTextures, drawCockpitGauges } from './textures';
 
-const CAMERA_PRESETS = {
-  MainMenu: { pos: [5.4, 2.25, 6.4], target: [-0.8, 1.25, 0.1] },
-  Garage: { pos: [6.0, 2.35, 5.4], target: [-1.1, 1.25, 0.0] },
-  BusShop: { pos: [5.8, 2.45, 5.8], target: [-1.0, 1.25, 0.0] },
-  BusCustomization: { pos: [4.6, 2.0, 4.9], target: [-0.9, 1.2, 0.2] },
-  Gameplay: { pos: [0.0, 2.9, -7.8], target: [0.0, 1.35, 4.5] },
-  Cockpit: { pos: [0.42, 1.88, 2.15], target: [0.32, 1.68, 12.0] }
+const MENU_CAMERA_PRESETS = {
+  MainMenu: { pos: [5.9, 2.35, 6.8], target: [-0.9, 1.35, 0.1] },
+  Garage: { pos: [6.4, 2.45, 5.6], target: [-1.1, 1.35, 0.0] },
+  BusShop: { pos: [6.2, 2.5, 6.0], target: [-1.0, 1.35, 0.0] },
+  BusCustomization: { pos: [4.8, 2.05, 5.2], target: [-0.9, 1.25, 0.2] }
 };
 
 export default function BusShowcase3D({
@@ -22,192 +22,143 @@ export default function BusShowcase3D({
   shadowsEnabled = true,
   weather = 'ClearSunny',
   isDriving = false,
-  cockpitView = false,
+  cameraMode = 'RearChase',
   wipersActive = false,
-  driveSpeedKmh = 0
+  engineOn = true,
+  gear = 'D',
+  controlInputRef,
+  onTelemetry
 }) {
   const containerRef = useRef(null);
-  const sceneStateRef = useRef({});
+  const stateRef = useRef({});
+  const telemetryCbRef = useRef(onTelemetry);
+  telemetryCbRef.current = onTelemetry;
 
-  // Initialize Three.js WebGLRenderer, ACES Tonemapping, IBL RoomEnvironment, Highway Environment
+  // Initialize Three.js WebGLRenderer, ACES Filmic, RoomEnvironment IBL, SkyDome, and Bangladesh Environment
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     const scene = new THREE.Scene();
 
-    const camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.1, 220);
-    camera.position.set(5.4, 2.25, 6.4);
+    const camera = new THREE.PerspectiveCamera(44, container.clientWidth / container.clientHeight, 0.1, 280);
+    camera.position.set(5.9, 2.35, 6.8);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.16;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
     // Realistic PBR Image-Based Lighting (IBL)
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    pmremGenerator.dispose();
+    pmrem.dispose();
 
-    // Orbit Controls for 360 degree mouse + touch inspection
+    // Procedural Atmospheric Cloud Skybox Dome
+    const sky = createAtmosphericSkyDome();
+    scene.add(sky.mesh);
+
+    // Smooth OrbitControls
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.enablePan = false;
-    controls.minDistance = 4.2;
-    controls.maxDistance = 13.5;
+    controls.minDistance = 4.4;
+    controls.maxDistance = 15.0;
     controls.maxPolarAngle = Math.PI * 0.485;
-    controls.minPolarAngle = 0.18;
-    controls.target.set(-0.8, 1.25, 0.1);
+    controls.minPolarAngle = 0.16;
+    controls.target.set(-0.9, 1.35, 0.1);
 
-    // Lighting Rig (Sun Key + Sky Hemisphere + Rim)
-    const hemiLight = new THREE.HemisphereLight('#c8e6ff', '#2b3328', 0.85);
+    // Sun Key + Hemisphere + Cool Sky Rim Lighting
+    const hemiLight = new THREE.HemisphereLight('#d4ecff', '#2a372a', 0.92);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight('#fff5e0', 2.6);
-    sunLight.position.set(16, 22, 14);
+    const sunLight = new THREE.DirectionalLight('#fff4db', 2.8);
+    sunLight.position.set(20, 26, 18);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 65;
-    const d = 14;
+    sunLight.shadow.camera.far = 90;
+    const d = 22;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.bias = -0.0004;
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight('#60a5fa', 0.9);
-    rimLight.position.set(-14, 9, -12);
+    const rimLight = new THREE.DirectionalLight('#60a5fa', 0.85);
+    rimLight.position.set(-16, 10, -14);
     scene.add(rimLight);
 
-    // Realistic Bangladesh Highway Asphalt + Lush Green Paddy Shoulders
-    const { colorTex, roughTex } = createAsphaltTextures(false);
-    const roadMat = new THREE.MeshStandardMaterial({
-      map: colorTex,
-      roughnessMap: roughTex,
-      roughness: 0.78,
-      metalness: 0.08
-    });
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 180), roadMat);
-    road.rotation.x = -Math.PI / 2;
-    road.receiveShadow = true;
-    scene.add(road);
-
-    // Lush Bangladesh green terrain shoulders
-    const grassMat = new THREE.MeshStandardMaterial({ color: '#1f4422', roughness: 0.95 });
-    [-1, 1].forEach((side) => {
-      const grass = new THREE.Mesh(new THREE.PlaneGeometry(80, 180), grassMat);
-      grass.rotation.x = -Math.PI / 2;
-      grass.position.set(side * 47, -0.03, 0);
-      grass.receiveShadow = true;
-      scene.add(grass);
-    });
-
-    // Metallic Highway Guardrails & Streetlight Poles (scroll during drive mode!)
-    const sceneryGroup = new THREE.Group();
-    const railMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.75, roughness: 0.35 });
-    const poleMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.65, roughness: 0.4 });
-    const lampMat = new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#fde047', emissiveIntensity: 2.2 });
-    const treeFoliageMat = new THREE.MeshStandardMaterial({ color: '#1d5628', roughness: 0.9 });
-    const treeTrunkMat = new THREE.MeshStandardMaterial({ color: '#4a3222', roughness: 0.95 });
-
-    for (let z = -70; z <= 70; z += 14) {
-      [-7.2, 7.2].forEach((x) => {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.75, 0.12), poleMat);
-        post.position.set(x, 0.37, z);
-        sceneryGroup.add(post);
-      });
-      // Streetlamp on right shoulder
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 7.2, 8), poleMat);
-      pole.position.set(8.2, 3.6, z);
-      pole.castShadow = true;
-      sceneryGroup.add(pole);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.08), poleMat);
-      arm.position.set(7.4, 7.1, z);
-      sceneryGroup.add(arm);
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.24), lampMat);
-      lamp.position.set(6.6, 7.04, z);
-      sceneryGroup.add(lamp);
-
-      // Bangladesh roadside trees
-      [-12.5, 13.5].forEach((tx, idx) => {
-        const tz = z + idx * 5;
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 2.4, 7), treeTrunkMat);
-        trunk.position.set(tx, 1.2, tz);
-        sceneryGroup.add(trunk);
-        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 1), treeFoliageMat);
-        crown.position.set(tx, 3.3, tz);
-        crown.castShadow = true;
-        sceneryGroup.add(crown);
-      });
-    }
-    [-7.15, 7.15].forEach((x) => {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 180), railMat);
-      rail.position.set(x, 0.62, 0);
-      scene.add(rail);
-    });
-    scene.add(sceneryGroup);
+    // Rich Bangladesh Urban & Highway Corridor
+    const env = buildBangladeshEnvironment(scene);
 
     // 3D Monsoon Rain Particle System
-    const rainCount = 900;
+    const rainCount = 1200;
     const rainGeo = new THREE.BufferGeometry();
     const rainPos = new Float32Array(rainCount * 3);
     for (let i = 0; i < rainCount; i++) {
-      rainPos[i * 3] = (Math.random() - 0.5) * 32;
-      rainPos[i * 3 + 1] = Math.random() * 14;
-      rainPos[i * 3 + 2] = (Math.random() - 0.5) * 36;
+      rainPos[i * 3] = (Math.random() - 0.5) * 40;
+      rainPos[i * 3 + 1] = Math.random() * 16;
+      rainPos[i * 3 + 2] = (Math.random() - 0.5) * 48;
     }
     rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
-    const rainMat = new THREE.PointsMaterial({
-      color: '#cbd5e1',
-      size: 0.08,
-      transparent: true,
-      opacity: 0.65
-    });
+    const rainMat = new THREE.PointsMaterial({ color: '#dbeafe', size: 0.085, transparent: true, opacity: 0.65 });
     const rainPoints = new THREE.Points(rainGeo, rainMat);
     rainPoints.visible = false;
     scene.add(rainPoints);
 
-    // Bus Holder
+    // Bus Root Holder (placed cleanly in left Bangladesh lane)
     const busHolder = new THREE.Group();
+    busHolder.position.set(-1.9, 0, 0);
     scene.add(busHolder);
 
-    const state = {
+    const st = {
       scene,
       camera,
       renderer,
       controls,
+      sky,
       sunLight,
       hemiLight,
-      rimLight,
-      roadMat,
-      sceneryGroup,
+      env,
       rainPoints,
       busHolder,
-      targetCamPos: new THREE.Vector3(5.4, 2.25, 6.4),
-      targetLookAt: new THREE.Vector3(-0.8, 1.25, 0.1),
+      targetCamPos: new THREE.Vector3(5.9, 2.35, 6.8),
+      targetLookAt: new THREE.Vector3(-0.9, 1.35, 0.1),
       lerpingCamera: false,
       userInteracting: false,
       isDriving: false,
+      cameraMode: 'RearChase',
       wipersActive: false,
-      driveSpeedKmh: 0
+      engineOn: true,
+      gear: 'D',
+      headlightsOn: true,
+      topSpeedKmh: 120,
+      // Real-time vehicle physics state
+      speedKmh: 0,
+      laneX: -1.9,
+      steerAngle: 0,
+      bodyRoll: 0,
+      bodyPitch: 0,
+      fuel: 94.0,
+      gaugeAccum: 0
     };
-    sceneStateRef.current = state;
+    stateRef.current = st;
 
     controls.addEventListener('start', () => {
-      state.userInteracting = true;
-      state.lerpingCamera = false;
+      st.userInteracting = true;
+      st.lerpingCamera = false;
     });
     controls.addEventListener('end', () => {
-      state.userInteracting = false;
+      st.userInteracting = false;
     });
 
     const onResize = () => {
@@ -226,56 +177,189 @@ export default function BusShowcase3D({
       const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
 
-      if (state.lerpingCamera && !state.userInteracting) {
-        camera.position.lerp(state.targetCamPos, dt * 3.8);
-        controls.target.lerp(state.targetLookAt, dt * 3.8);
-        if (camera.position.distanceTo(state.targetCamPos) < 0.04) {
-          state.lerpingCamera = false;
-        }
-      }
+      sky.uniforms.uTime.value = elapsed;
 
-      // Gentle idle showcase rotation in MainMenu
-      if (!state.isDriving && !state.userInteracting) {
-        busHolder.rotation.y += dt * 0.14;
-      } else if (state.isDriving) {
-        busHolder.rotation.y = THREE.MathUtils.lerp(busHolder.rotation.y, 0, dt * 6);
-      }
-
-      // Driving motion: wheel rotation + scrolling highway asphalt & poles
       const busObj = busHolder.children[0];
-      if (state.isDriving && state.driveSpeedKmh > 0.5) {
-        const metersPerSec = state.driveSpeedKmh / 3.6;
-        if (roadMat.map) roadMat.map.offset.y -= dt * metersPerSec * 0.11;
-        if (roadMat.roughnessMap) roadMat.roughnessMap.offset.y -= dt * metersPerSec * 0.11;
-        sceneryGroup.position.z -= dt * metersPerSec * 0.45;
-        if (sceneryGroup.position.z < -14) sceneryGroup.position.z += 14;
+      const input = controlInputRef?.current || { throttle: 0, brake: 0, steer: 0 };
 
-        if (busObj?.userData?.wheels) {
-          busObj.userData.wheels.forEach((w) => {
-            w.rotation.x += dt * metersPerSec * 0.9;
+      if (st.isDriving) {
+        // Real longitudinal acceleration, braking, coasting drag & reverse gear
+        const maxFwd = st.topSpeedKmh;
+        const maxRev = -24;
+        let accel = 0;
+        if (st.engineOn) {
+          if (st.gear === 'D' && input.throttle > 0) accel += 26 * input.throttle;
+          if (st.gear === 'R' && input.throttle > 0) accel -= 16 * input.throttle;
+        }
+        if (input.brake > 0) {
+          if (Math.abs(st.speedKmh) < 1.5) {
+            st.speedKmh = 0;
+          } else {
+            accel -= Math.sign(st.speedKmh) * 44 * input.brake;
+          }
+        }
+        // Aerodynamic & rolling drag
+        accel -= st.speedKmh * 0.18;
+        st.speedKmh = THREE.MathUtils.clamp(st.speedKmh + accel * dt, maxRev, maxFwd);
+        if (Math.abs(st.speedKmh) < 0.2 && input.throttle === 0) st.speedKmh = 0;
+
+        // Smooth steering response & lane positioning across 4-lane highway
+        const targetSteer = THREE.MathUtils.clamp(input.steer, -1, 1);
+        st.steerAngle = THREE.MathUtils.lerp(st.steerAngle, targetSteer, dt * 7.5);
+
+        const speedFactor = Math.min(1, Math.abs(st.speedKmh) / 28);
+        const dirSign = st.speedKmh >= 0 ? 1 : -1;
+        st.laneX = THREE.MathUtils.clamp(st.laneX - st.steerAngle * speedFactor * dirSign * 5.2 * dt, -6.4, 6.4);
+        busHolder.position.x = st.laneX;
+        busHolder.rotation.y = THREE.MathUtils.lerp(busHolder.rotation.y, -st.steerAngle * 0.11 * speedFactor * dirSign, dt * 8);
+
+        // Suspension body roll & brake/accel pitch
+        const targetRoll = -st.steerAngle * speedFactor * 0.045;
+        const targetPitch = THREE.MathUtils.clamp(-accel * 0.0008, -0.028, 0.028);
+        st.bodyRoll = THREE.MathUtils.lerp(st.bodyRoll, targetRoll, dt * 7);
+        st.bodyPitch = THREE.MathUtils.lerp(st.bodyPitch, targetPitch, dt * 7);
+
+        if (busObj?.userData?.bodyGroup) {
+          const roadBounce = Math.abs(st.speedKmh) > 2 ? Math.sin(elapsed * 16) * 0.008 * speedFactor : 0;
+          busObj.userData.bodyGroup.rotation.z = st.bodyRoll;
+          busObj.userData.bodyGroup.rotation.x = st.bodyPitch;
+          busObj.userData.bodyGroup.position.y = roadBounce;
+        }
+
+        // Front wheel steering pivot + realistic wheel spin + cockpit steering wheel turn
+        const metersPerSec = st.speedKmh / 3.6;
+        if (busObj?.userData?.wheelSpins) {
+          busObj.userData.wheelSpins.forEach((w) => {
+            w.rotation.x += dt * metersPerSec * 2.15;
           });
         }
+        if (busObj?.userData?.frontSteerPivots) {
+          busObj.userData.frontSteerPivots.forEach((p) => {
+            p.rotation.y = -st.steerAngle * 0.42;
+          });
+        }
+        if (busObj?.userData?.steeringPivot) {
+          busObj.userData.steeringPivot.rotation.z = st.steerAngle * 1.65;
+        }
+
+        // Scroll highway asphalt & roadside buildings seamlessly
+        if (env.roadMat.map) env.roadMat.map.offset.y -= dt * metersPerSec * 0.062;
+        if (env.roadMat.roughnessMap) env.roadMat.roughnessMap.offset.y -= dt * metersPerSec * 0.062;
+        env.sceneryGroup.position.z -= dt * metersPerSec;
+        if (env.sceneryGroup.position.z < -env.segmentLength) env.sceneryGroup.position.z += env.segmentLength;
+        if (env.sceneryGroup.position.z > env.segmentLength) env.sceneryGroup.position.z -= env.segmentLength;
+
+        // Fuel consumption
+        if (st.engineOn) {
+          st.fuel = Math.max(5, st.fuel - (0.015 + Math.abs(st.speedKmh) * 0.0004) * dt);
+        }
+
+        // Dynamic 5-Camera Driving Positioning
+        const bx = busHolder.position.x;
+        const speedFovBoost = Math.min(10, Math.abs(st.speedKmh) * 0.08);
+        if (st.cameraMode === 'Cockpit' && busObj?.userData) {
+          controls.enabled = false;
+          camera.fov = THREE.MathUtils.lerp(camera.fov, 62 + speedFovBoost * 0.4, dt * 6);
+          camera.updateProjectionMatrix();
+          camera.position.set(bx + 0.42, busObj.userData.cockpitEyeY, busObj.userData.cockpitEyeZ);
+          camera.lookAt(bx + 0.35 - st.steerAngle * 2.2, busObj.userData.cockpitEyeY - 0.14, 24);
+        } else if (st.cameraMode === 'RearChase') {
+          controls.enabled = false;
+          camera.fov = THREE.MathUtils.lerp(camera.fov, 46 + speedFovBoost, dt * 5);
+          camera.updateProjectionMatrix();
+          st.targetCamPos.set(bx - st.steerAngle * 1.1, 3.2, -9.2);
+          st.targetLookAt.set(bx, 1.55, 6.0);
+          camera.position.lerp(st.targetCamPos, dt * 6);
+          controls.target.lerp(st.targetLookAt, dt * 8);
+          controls.update();
+        } else if (st.cameraMode === 'SideTrack') {
+          controls.enabled = false;
+          camera.fov = THREE.MathUtils.lerp(camera.fov, 44, dt * 5);
+          camera.updateProjectionMatrix();
+          st.targetCamPos.set(bx + 6.4, 2.25, 3.6);
+          st.targetLookAt.set(bx, 1.35, 0.2);
+          camera.position.lerp(st.targetCamPos, dt * 6);
+          controls.target.lerp(st.targetLookAt, dt * 8);
+          controls.update();
+        } else if (st.cameraMode === 'Front') {
+          controls.enabled = false;
+          camera.fov = THREE.MathUtils.lerp(camera.fov, 48, dt * 5);
+          camera.updateProjectionMatrix();
+          st.targetCamPos.set(bx + 2.8, 2.1, 8.8);
+          st.targetLookAt.set(bx, 1.2, 0);
+          camera.position.lerp(st.targetCamPos, dt * 6);
+          controls.target.lerp(st.targetLookAt, dt * 8);
+          controls.update();
+        } else {
+          // Orbit Free Camera
+          controls.enabled = true;
+          controls.target.lerp(new THREE.Vector3(bx, 1.4, 0), dt * 6);
+          controls.update();
+        }
+
+        // Update 3D Cockpit Instrument Cluster & React HUD Telemetry (~15Hz)
+        st.gaugeAccum += dt;
+        if (st.gaugeAccum >= 0.065) {
+          st.gaugeAccum = 0;
+          const rpm = st.engineOn ? Math.round(700 + (Math.abs(st.speedKmh) / st.topSpeedKmh) * 2150) : 0;
+          if (busObj?.userData?.gaugeCanvas) {
+            drawCockpitGauges(
+              busObj.userData.gaugeCanvas,
+              busObj.userData.gaugeTex,
+              Math.abs(st.speedKmh),
+              rpm,
+              st.gear,
+              st.headlightsOn,
+              st.wipersActive
+            );
+          }
+          if (telemetryCbRef.current) {
+            telemetryCbRef.current({ speedKmh: Math.abs(st.speedKmh), rpm, fuel: st.fuel });
+          }
+        }
+      } else {
+        // Showcase / Garage Mode
+        controls.enabled = true;
+        st.speedKmh = 0;
+        busHolder.position.x = THREE.MathUtils.lerp(busHolder.position.x, 0, dt * 5);
+        if (!st.userInteracting) {
+          busHolder.rotation.y += dt * 0.13;
+        }
+        if (st.lerpingCamera && !st.userInteracting) {
+          camera.position.lerp(st.targetCamPos, dt * 4.2);
+          controls.target.lerp(st.targetLookAt, dt * 4.2);
+          if (camera.position.distanceTo(st.targetCamPos) < 0.05) st.lerpingCamera = false;
+        }
+        controls.update();
       }
 
-      // Animated windshield wipers
+      // Animate 3D AI Traffic Vehicles continuously
+      const busSpeedMs = st.isDriving ? st.speedKmh / 3.6 : 0;
+      env.trafficVehicles.forEach((v) => {
+        const relVel = v.userData.speedDir * v.userData.baseSpeed - busSpeedMs;
+        v.position.z += relVel * dt;
+        if (v.position.z > 110) v.position.z = -110;
+        if (v.position.z < -110) v.position.z = 110;
+      });
+
+      // Animate Windshield Wipers
       if (busObj?.userData?.wipers) {
-        const angle = state.wipersActive ? Math.sin(elapsed * 5.5) * 0.72 : -0.58;
+        const ang = st.wipersActive ? Math.sin(elapsed * 5.8) * 0.74 : -0.62;
         busObj.userData.wipers.forEach((wp) => {
-          wp.rotation.z = THREE.MathUtils.lerp(wp.rotation.z, angle, dt * 10);
+          wp.rotation.z = THREE.MathUtils.lerp(wp.rotation.z, ang, dt * 10);
         });
       }
 
-      // Animated monsoon rain particles
+      // Animate Monsoon Rain
       if (rainPoints.visible) {
         const arr = rainPoints.geometry.attributes.position.array;
         for (let i = 0; i < rainCount; i++) {
-          arr[i * 3 + 1] -= dt * 18;
-          if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = 14;
+          arr[i * 3 + 1] -= dt * 21;
+          if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = 16;
         }
         rainPoints.geometry.attributes.position.needsUpdate = true;
       }
 
-      controls.update();
       renderer.render(scene, camera);
     };
     animate();
@@ -290,97 +374,118 @@ export default function BusShowcase3D({
         container.removeChild(renderer.domElement);
       }
     };
-  }, []);
+  }, [controlInputRef]);
 
-  // Sync live driving flags
+  // Sync live props into animation state
   useEffect(() => {
-    const s = sceneStateRef.current;
-    s.isDriving = isDriving;
-    s.wipersActive = wipersActive;
-    s.driveSpeedKmh = driveSpeedKmh;
-  }, [isDriving, wipersActive, driveSpeedKmh]);
-
-  // Rebuild 3D Bus when bus model or customization changes
-  useEffect(() => {
-    const s = sceneStateRef.current;
-    if (!s.busHolder || !busData) return;
-    while (s.busHolder.children.length > 0) {
-      s.busHolder.remove(s.busHolder.children[0]);
+    const st = stateRef.current;
+    st.isDriving = isDriving;
+    st.cameraMode = cameraMode;
+    st.wipersActive = wipersActive;
+    st.engineOn = engineOn;
+    st.gear = gear;
+    st.headlightsOn = customization?.headlightsOn !== false;
+    st.topSpeedKmh = busData?.topSpeedKmh || 120;
+    if (!isDriving) {
+      st.speedKmh = 0;
+      st.laneX = -1.9;
     }
-    const model = buildRealisticBus(busData, customization);
-    s.busHolder.add(model);
+  }, [isDriving, cameraMode, wipersActive, engineOn, gear, customization, busData]);
+
+  // Rebuild sculpted 3D Bangladeshi Coach on bus or paint change
+  useEffect(() => {
+    const st = stateRef.current;
+    if (!st.busHolder || !busData) return;
+    while (st.busHolder.children.length > 0) {
+      st.busHolder.remove(st.busHolder.children[0]);
+    }
+    const coach = buildRealisticBus(busData, customization);
+    st.busHolder.add(coach);
   }, [busData, customization]);
 
-  // Update Camera Framing per active panel
+  // Menu Camera Presets
   useEffect(() => {
-    const s = sceneStateRef.current;
-    if (!s.targetCamPos) return;
-    const key = isDriving ? (cockpitView ? 'Cockpit' : 'Gameplay') : (CAMERA_PRESETS[activeScreen] ? activeScreen : 'MainMenu');
-    const preset = CAMERA_PRESETS[key];
-    s.targetCamPos.set(...preset.pos);
-    s.targetLookAt.set(...preset.target);
-    s.lerpingCamera = true;
-    if (s.controls) {
-      s.controls.enabled = !cockpitView;
-    }
-  }, [activeScreen, isDriving, cockpitView]);
+    const st = stateRef.current;
+    if (!st.targetCamPos || isDriving) return;
+    const preset = MENU_CAMERA_PRESETS[activeScreen] || MENU_CAMERA_PRESETS.MainMenu;
+    st.targetCamPos.set(...preset.pos);
+    st.targetLookAt.set(...preset.target);
+    st.lerpingCamera = true;
+  }, [activeScreen, isDriving]);
 
-  // Live Graphics Preset & Shadow Quality Updates
+  // Live Graphics Preset & Shadows
   useEffect(() => {
-    const s = sceneStateRef.current;
-    if (!s.renderer || !s.sunLight) return;
-
+    const st = stateRef.current;
+    if (!st.renderer || !st.sunLight) return;
     const dprCap = graphicsPreset === 'Low' ? 1 : graphicsPreset === 'Medium' ? 1.35 : graphicsPreset === 'High' ? 1.75 : 2;
-    s.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
-    s.renderer.shadowMap.enabled = shadowsEnabled;
-    s.sunLight.castShadow = shadowsEnabled;
+    st.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
+    st.renderer.shadowMap.enabled = shadowsEnabled;
+    st.sunLight.castShadow = shadowsEnabled;
   }, [graphicsPreset, shadowsEnabled]);
 
-  // Live Weather & Atmosphere Lighting (Clear Sunny, Monsoon Rain, Foggy Morning, Night Highway)
+  // Live Skybox Clouds, Wet Road & Atmospheric Fog per Weather
   useEffect(() => {
-    const s = sceneStateRef.current;
-    if (!s.scene || !s.sunLight) return;
+    const st = stateRef.current;
+    if (!st.scene || !st.sky) return;
 
     const isWet = weather === 'MonsoonRain';
     const { colorTex, roughTex } = createAsphaltTextures(isWet);
-    if (s.roadMat.map) s.roadMat.map.dispose();
-    if (s.roadMat.roughnessMap) s.roadMat.roughnessMap.dispose();
-    s.roadMat.map = colorTex;
-    s.roadMat.roughnessMap = roughTex;
-    s.roadMat.roughness = isWet ? 0.25 : 0.78;
-    s.roadMat.needsUpdate = true;
+    if (st.env.roadMat.map) st.env.roadMat.map.dispose();
+    if (st.env.roadMat.roughnessMap) st.env.roadMat.roughnessMap.dispose();
+    st.env.roadMat.map = colorTex;
+    st.env.roadMat.roughnessMap = roughTex;
+    st.env.roadMat.roughness = isWet ? 0.18 : 0.72;
+    st.env.roadMat.metalness = isWet ? 0.35 : 0.08;
+    st.env.roadMat.needsUpdate = true;
 
-    s.rainPoints.visible = weather === 'MonsoonRain';
+    st.rainPoints.visible = isWet;
+    const u = st.sky.uniforms;
 
     if (weather === 'NightHighway') {
-      s.scene.background = new THREE.Color('#050914');
-      s.scene.fog = new THREE.FogExp2('#050914', 0.022);
-      s.sunLight.intensity = 0.28;
-      s.sunLight.color.set('#60a5fa');
-      s.hemiLight.intensity = 0.25;
-      s.renderer.toneMappingExposure = 1.05;
+      u.uTopColor.value.set('#020617');
+      u.uHorizonColor.value.set('#0f172a');
+      u.uCloudColor.value.set('#1e293b');
+      u.uCloudCover.value = 0.32;
+      u.uSunColor.value.set('#38bdf8');
+      st.scene.fog = new THREE.FogExp2('#070d1b', 0.018);
+      st.sunLight.intensity = 0.32;
+      st.sunLight.color.set('#60a5fa');
+      st.hemiLight.intensity = 0.30;
+      st.renderer.toneMappingExposure = 1.05;
     } else if (weather === 'MonsoonRain') {
-      s.scene.background = new THREE.Color('#3b4858');
-      s.scene.fog = new THREE.FogExp2('#3b4858', 0.028);
-      s.sunLight.intensity = 1.05;
-      s.sunLight.color.set('#cbd5e1');
-      s.hemiLight.intensity = 0.72;
-      s.renderer.toneMappingExposure = 1.05;
+      u.uTopColor.value.set('#334155');
+      u.uHorizonColor.value.set('#64748b');
+      u.uCloudColor.value.set('#94a3b8');
+      u.uCloudCover.value = 0.78;
+      u.uSunColor.value.set('#cbd5e1');
+      st.scene.fog = new THREE.FogExp2('#4b596a', 0.022);
+      st.sunLight.intensity = 1.15;
+      st.sunLight.color.set('#e2e8f0');
+      st.hemiLight.intensity = 0.78;
+      st.renderer.toneMappingExposure = 1.06;
     } else if (weather === 'FoggyMorning') {
-      s.scene.background = new THREE.Color('#9fb3c4');
-      s.scene.fog = new THREE.FogExp2('#9fb3c4', 0.036);
-      s.sunLight.intensity = 1.45;
-      s.sunLight.color.set('#fde68a');
-      s.hemiLight.intensity = 0.85;
-      s.renderer.toneMappingExposure = 1.1;
+      u.uTopColor.value.set('#64748b');
+      u.uHorizonColor.value.set('#cbd5e1');
+      u.uCloudColor.value.set('#f1f5f9');
+      u.uCloudCover.value = 0.65;
+      u.uSunColor.value.set('#fef08a');
+      st.scene.fog = new THREE.FogExp2('#b8c7d4', 0.028);
+      st.sunLight.intensity = 1.65;
+      st.sunLight.color.set('#fef3c7');
+      st.hemiLight.intensity = 0.90;
+      st.renderer.toneMappingExposure = 1.12;
     } else {
-      // ClearSunny golden-hour highway sky
-      s.scene.background = new THREE.Color('#4a8bc2');
-      s.scene.fog = new THREE.FogExp2('#7cb2dc', 0.011);
-      s.sunLight.intensity = 2.65;
-      s.sunLight.color.set('#fff5e0');
-      s.hemiLight.intensity = 0.88;
-      s.renderer.toneMappingExposure = 1.18;
+      // ClearSunny Bangladesh sunlit highway with fluffy cumulus clouds
+      u.uTopColor.value.set('#1d5da8');
+      u.uHorizonColor.value.set('#a8d4f5');
+      u.uCloudColor.value.set('#ffffff');
+      u.uCloudCover.value = 0.50;
+      u.uSunColor.value.set('#fff4d6');
+      st.scene.fog = new THREE.FogExp2('#9bc6e6', 0.0085);
+      st.sunLight.intensity = 2.8;
+      st.sunLight.color.set('#fff4db');
+      st.hemiLight.intensity = 0.95;
+      st.renderer.toneMappingExposure = 1.18;
     }
   }, [weather]);
 
